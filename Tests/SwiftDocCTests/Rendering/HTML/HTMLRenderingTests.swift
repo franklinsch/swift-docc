@@ -10,6 +10,7 @@
 
 import Testing
 import Foundation
+import DocCCommon
 import DocCHTML
 @testable import SwiftDocC
 import DocCTestUtilities
@@ -329,6 +330,175 @@ struct HTMLRenderingTests {
                 <a href="../someprotocol/index.html">
                   <code>
                     Some<wbr>Protocol
+                  </code>
+                </a>
+              </li>
+            </ul>
+          </section>
+        </article>
+        """)
+    }
+    
+    @Test
+    func ordersNestedTypesInRelationshipsByTheirFullTitle() async throws {
+        // public protocol SomeProtocol {}
+        // public struct Beta: SomeProtocol {}
+        // public struct First { public struct Iterator: SomeProtocol {} }
+        // public struct Second { public struct Iterator: SomeProtocol {} }
+        // public struct Zoo { public struct Alpha: SomeProtocol {} }
+        var symbols = [
+            makeSymbol(id: "protocol-id",        kind: .protocol, pathComponents: ["SomeProtocol"]),
+            makeSymbol(id: "beta-id",            kind: .struct,   pathComponents: ["Beta"]),
+            makeSymbol(id: "first-id",           kind: .struct,   pathComponents: ["First"]),
+            makeSymbol(id: "first-iterator-id",  kind: .struct,   pathComponents: ["First", "Iterator"]),
+            makeSymbol(id: "second-id",          kind: .struct,   pathComponents: ["Second"]),
+            makeSymbol(id: "second-iterator-id", kind: .struct,   pathComponents: ["Second", "Iterator"]),
+            makeSymbol(id: "zoo-id",             kind: .struct,   pathComponents: ["Zoo"]),
+            makeSymbol(id: "zoo-alpha-id",       kind: .struct,   pathComponents: ["Zoo", "Alpha"]),
+        ]
+        for index in symbols.indices {
+            symbols[index].names.title = symbols[index].pathComponents.joined(separator: ".")
+        }
+        let catalog = Folder(name: "unit-test.docc") {
+            JSONFile(symbolGraph: makeSymbolGraph(moduleName: "ModuleName", symbols: symbols, relationships: [
+                .init("first-iterator-id",  .memberOf,   "first-id"),
+                .init("second-iterator-id", .memberOf,   "second-id"),
+                .init("zoo-alpha-id",       .memberOf,   "zoo-id"),
+                .init("beta-id",            .conformsTo, "protocol-id"),
+                .init("first-iterator-id",  .conformsTo, "protocol-id"),
+                .init("second-iterator-id", .conformsTo, "protocol-id"),
+                .init("zoo-alpha-id",       .conformsTo, "protocol-id"),
+            ]))
+        }
+        
+        let context = try await load(catalog: catalog)
+        #expect(context.diagnostics.isEmpty, "Encountered unexpected problems: \(context.diagnostics.map(\.summary))")
+        
+        let html = try prettyHTMLString(symbolID: "protocol-id", in: context)
+        #expect(html == """
+        <article>
+          <section>
+            <nav id="breadcrumbs">
+              <ul>
+                <li>
+                  <a href="../index.html">ModuleName</a>
+                </li>
+                <li>SomeProtocol</li>
+              </ul>
+            </nav>
+            <hgroup>
+              <p>Protocol</p>
+              <h1>
+                Some<wbr>Protocol
+              </h1>
+            </hgroup>
+            <pre id="declaration"><code><span class="keyword">protocol</span> SomeProtocol</code></pre>
+          </section>
+          <section id="Relationships">
+            <h2>
+              <a href="#Relationships">Relationships</a>
+            </h2>
+            <h3 id="Conforming-types">
+              <a href="#Conforming-types">Conforming types</a>
+            </h3>
+            <ul>
+              <li>
+                <a href="../beta/index.html">
+                  <code>Beta</code>
+                </a>
+              </li>
+              <li>
+                <a href="../first/iterator/index.html">
+                  <code>First.Iterator</code>
+                </a>
+              </li>
+              <li>
+                <a href="../second/iterator/index.html">
+                  <code>Second.Iterator</code>
+                </a>
+              </li>
+              <li>
+                <a href="../zoo/alpha/index.html">
+                  <code>Zoo.Alpha</code>
+                </a>
+              </li>
+            </ul>
+          </section>
+        </article>
+        """)
+    }
+    
+    @Test
+    func ordersRelationshipsByTheirSwiftNameWhenNamesDifferByLanguage() async throws {
+        func makeSymbols(language: DocCCommon.SourceLanguage) -> [SymbolGraph.Symbol] {
+            var symbols = [
+                makeSymbol(id: "alpha-id",  language: language, kind: .protocol, pathComponents: ["Alpha"]),
+                makeSymbol(id: "bravo-id",  language: language, kind: .protocol, pathComponents: ["Bravo"]),
+                makeSymbol(id: "struct-id", language: language, kind: .struct,   pathComponents: ["SomeStruct"]),
+            ]
+            if language == .objectiveC {
+                symbols[0].names.title = "ZZAlpha"
+                symbols[1].names.title = "AABravo"
+            }
+            return symbols
+        }
+        let relationships: [SymbolGraph.Relationship] = [
+            .init("struct-id", .conformsTo, "alpha-id"),
+            .init("struct-id", .conformsTo, "bravo-id"),
+        ]
+        let catalog = Folder(name: "unit-test.docc") {
+            JSONFile(name: "ModuleName-swift.symbols.json", content: makeSymbolGraph(moduleName: "ModuleName", symbols: makeSymbols(language: .swift), relationships: relationships))
+            JSONFile(name: "ModuleName-objc.symbols.json", content: makeSymbolGraph(moduleName: "ModuleName", symbols: makeSymbols(language: .objectiveC), relationships: relationships))
+        }
+        
+        let context = try await load(catalog: catalog)
+        #expect(context.diagnostics.isEmpty, "Encountered unexpected problems: \(context.diagnostics.map(\.summary))")
+        
+        let html = try prettyHTMLString(symbolID: "struct-id", in: context)
+        #expect(html == """
+        <article>
+          <section>
+            <nav id="breadcrumbs">
+              <ul>
+                <li>
+                  <a href="../index.html">ModuleName</a>
+                </li>
+                <li>SomeStruct</li>
+              </ul>
+            </nav>
+            <hgroup>
+              <p>Structure</p>
+              <h1>
+                Some<wbr>Struct
+              </h1>
+            </hgroup>
+            <pre id="declaration"><code class="swift-only"><span class="keyword">struct</span> SomeStruct</code><code class="occ-only">SomeStruct</code></pre>
+          </section>
+          <section id="Relationships">
+            <h2>
+              <a href="#Relationships">Relationships</a>
+            </h2>
+            <h3 id="Conforms-to">
+              <a href="#Conforms-to">Conforms to</a>
+            </h3>
+            <ul>
+              <li>
+                <a href="../alpha/index.html">
+                  <code class="swift-only">
+                    Alpha
+                  </code>
+                  <code class="occ-only">
+                    ZZAlpha
+                  </code>
+                </a>
+              </li>
+              <li>
+                <a href="../bravo/index.html">
+                  <code class="swift-only">
+                    Bravo
+                  </code>
+                  <code class="occ-only">
+                    AABravo
                   </code>
                 </a>
               </li>

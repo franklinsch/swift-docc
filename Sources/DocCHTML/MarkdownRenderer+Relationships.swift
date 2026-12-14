@@ -15,14 +15,17 @@ package extension MarkdownRenderer {
     struct ListInfo {
         /// The title of this group of API
         package var title: String?
-        /// A list of already resolved references that the renderer should display, in order, for this group.
+        /// The linked elements that the renderer should display, in order, for this group.
         ///
         /// If text describing the conformance constraints should be shown, include the ConditionalConformance in the tuple.
-        package var references: [(String, ConditionalConformance?)]
+        package var elements: [(element: LinkedElement, constraints: ConditionalConformance?)]
         
-        package init(title: String?, references: [(String, ConditionalConformance?)] = []) {
+        package init(
+            title: String?,
+            elements: [(element: LinkedElement, constraints: ConditionalConformance?)] = []
+        ) {
             self.title = title
-            self.references = references
+            self.elements = elements
         }
     }
     
@@ -56,10 +59,8 @@ package extension MarkdownRenderer {
     }
     
     private mutating func _singleListGroupElements(for list: ListInfo) -> [HTMLNode] {
-        let listItems = list.references.compactMap { reference, constraints in
-            linkProvider.element(for: reference).map {
-                _listItem(for: $0, constraints: constraints)
-            }
+        let listItems = list.elements.map { element, constraints in
+            _listItem(for: element, constraints: constraints)
         }
         // Don't return a title or abstract/discussion if this group has no links to display.
         guard !listItems.isEmpty else { return [] }

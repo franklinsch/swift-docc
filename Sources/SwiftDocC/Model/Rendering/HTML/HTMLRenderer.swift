@@ -464,7 +464,7 @@ package struct HTMLRenderer {
         if featureFlags.isMentionedInEnabled {
             articleElements.append(contentsOf:
                 renderer.groupedListSection(named: "Mentioned in", groups: [
-                    .swift: [.init(title: nil, references: context.articleSymbolMentions.articlesMentioning(reference).map({ ($0.absoluteString, nil) }))]
+                    .swift: [.init(title: nil, elements: context.articleSymbolMentions.articlesMentioning(reference).compactMap({ renderer.linkProvider.element(for: $0.absoluteString).map { ($0, nil) } }))]
                 ])
             )
         }
@@ -520,20 +520,28 @@ package struct HTMLRenderer {
             .values(goal: goal, by: { $0.groups.elementsEqual($1.groups, by: { $0 == $1 }) })
             .valuesByLanguage()
         {
-            articleElements.append(contentsOf:
-                renderer.groupedListSection(named: "Relationships", groups: relationships.mapValues { section in
-                    section.groups.sorted(by: \.sectionOrder).map { group in
-                        var references = [(String, ConditionalConformance?)]()
-                        
-                        for topic in group.destinations {
-                            guard case .resolved(.success(let reference)) = topic else { continue }
+            typealias ListInfo = MarkdownRenderer<ContextLinkProvider, ContextDirectiveParser>.ListInfo
+            
+            let listsByLanguage = Dictionary(uniqueKeysWithValues: relationships.map { language, section in
+                let lists = section.groups.sorted(by: \.sectionOrder).map { group in
+                    var list = ListInfo(
+                        title: group.sectionTitle,
+                        elements: group.destinations.compactMap { topic in
+                            guard case .resolved(.success(let reference)) = topic,
+                                  let element = renderer.linkProvider.element(for: reference.absoluteString)
+                            else { return nil }
                             let conditionalConformance = ConditionalConformance(for: reference, collectedConstraints: section.constraints, context: context)
-                            references.append((reference.absoluteString, conditionalConformance))
+                            return (element, conditionalConformance)
                         }
-                        
-                        return .init(title: group.sectionTitle, references: references)
-                    }
-                })
+                    )
+                    // The destinations are a set, so sort them for the same order in every build.
+                    list.elements.sort { $0.element.isListed(before: $1.element, in: language) }
+                    return list
+                }
+                return (language, lists)
+            })
+            articleElements.append(contentsOf:
+                renderer.groupedListSection(named: "Relationships", groups: listsByLanguage)
             )
         }
         
@@ -655,6 +663,29 @@ private extension Symbol {
             case .empty:
                 // This shouldn't happen but because of a shortcoming in the API design of `DocumentationDataVariants`, it can't be guaranteed.
                 .single(.symbol(fallbackTitle))
+        }
+    }
+}
+
+private extension LinkedElement {
+    /// Returns whether a list shows this element before another element.
+    ///
+    /// Lists show elements by their name in the given language,
+    /// and elements with the same name by their path.
+    func isListed(before other: LinkedElement, in language: SourceLanguage) -> Bool {
+        (names.name(for: language), path) < (other.names.name(for: language), other.path)
+    }
+}
+
+private extension LinkedElement.Names {
+    /// Returns the name to order this element by in a list for the given language.
+    func name(for language: SourceLanguage) -> String {
+        switch self {
+        case .single(.conceptual(let name)), .single(.symbol(let name)):
+            name
+        case .languageSpecificSymbol(let names):
+            // An element without a name in this language is ordered by its path.
+            names[language] ?? ""
         }
     }
 }
